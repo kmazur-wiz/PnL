@@ -1,0 +1,80 @@
+SELECT  con.status
+, con.id as con_id
+,'V4' as Baza
+,concat(concat(usr.first_name," "),usr.last_name) as lekarz
+,usr.id as doctor_id
+,con.visit_at as visit_at
+,con.specialization_id
+,spec.name
+,con.language as jezyk
+,con.created_at
+,cl.name as clinic_name
+,case     when (cl.id = "e255f0a2-36e6-4b41-b6c3-580669d42cbc"	/*Telemedi.co */) then con.cost
+		  when(crps2.price > 0 and crps2.price is not null) then crps2.price
+          end as revenue
+,con.is_interested_in_poz as is_poz
+,cl.is_clinic_foreign as is_clinic_foreign
+,cl.id as clinic_id
+,con.creator_id
+,usr3.roles
+,cr.satisfaction as rating
+,cr2.created_at as recomendation_created_at
+,con.started_at as started_at
+,if (cp.consultation_id is not null,1,0) as skierowanie
+,if(con.type in (6,10) , 1, 0 )  as is_stationary_visit
+,usr2.id as user_id
+,con.is_payed as is_payed
+,con.detailed_source as detailed_source
+,JSON_UNQUOTE(JSON_EXTRACT(con.ga_params,"$.utm_campaign")) as kampania
+,if(con.subscription_id = "a230c930-3852-4a88-aa53-ccc50bf68728"
+         or con.voucher_code = "TELEMEDI-GO",1,0) as check_telemediGo
+,dhs.doctor_cost
+,cl2.name as doctor_clinic
+,con.type
+,pf.poz_company_name
+FROM consultation as con
+left join consultation_user cu on cu.consultation_id = con.id and cu.role = 2 
+left join consultation_user cu2 on cu2.consultation_id = con.id and cu2.role = 1
+left join user usr on usr.id = cu.user_id
+left join user usr2 on usr2.id = cu2.user_id
+left join user usr3 on usr3.id = con.creator_id
+left join clinic cl on cl.id = usr2.clinic_id
+left join clinic cl2 on cl2.id = usr.clinic_id
+left join specialization spec on spec.id = con.specialization_id
+
+left join consultation_rating  cr on cr.consultation_id = con.id
+left join consultation_recommendation cr2 on cr2.consultation_id = con.id
+
+-- nowy cennik (all, ale global jest wykluczony w "select")
+-- left join clinic_specialization_cost crps2 on crps2.clinic_id = con.clinic_id and crps2.specialization_id = con.specialization_id
+
+LEFT JOIN (
+select 	crps.clinic_id,
+           -- active_from,
+		   -- active_to,
+			crps.languages,
+            replace(replace(if(crps.price is null,0,crps.price),".",",")*if(crps.reduction is null,100,reduction)/100,".",",") * IF(crps.currency = "EUR",48/10,1) as price,
+			concat(",",crps.statuses) as statuses,
+            crpss.specialization_id,
+            spec.name
+            from clinic_report_price_settings crps
+				left join clinic_report_price_settings_specialization crpss on crpss.clinic_report_price_settings_id = crps.id
+                left join specialization spec on spec.id = crpss.specialization_id ) crps2 
+														on crps2.clinic_id = cl.id 
+														and instr(crps2.languages, con.language) >0
+                                                        and instr(crps2.statuses, concat(",",con.status)) >0		
+														and crps2.specialization_id = con.specialization_id
+
+
+-- skierowanie
+left join (select consultation_id, count(*) as liczba from consultation_prescription
+			where body <> "-" and body is not null
+			group by consultation_id) cp on con.id = cp.consultation_id
+-- koszt lekarza
+left join doctor_has_specialization dhs on dhs.user_id = usr.id and dhs.specialization_id = con.specialization_id
+
+left join poz_form pf on pf.user_id = usr2.id
+where con.created_at >= now() - interval 96 day
+and cl.id <> "67d0338a-64cd-4040-994e-8cd785e82af9"
+
+
